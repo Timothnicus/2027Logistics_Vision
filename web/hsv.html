@@ -1,0 +1,157 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C100 · HSV 调参</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:18px 3vw;background:#10151b;color:#edf2f7;font:15px system-ui;max-width:1320px}
+header,footer,section,label,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,section{justify-content:space-between}h1{font-size:22px;margin:0}a,small,#msg{color:#98b0c1;text-decoration:none;font-size:14px}
+button,input{font:inherit;color:inherit;background:#222c36;border:1px solid #43505c;border-radius:7px;padding:7px 12px}
+button,input[type=range]{cursor:pointer}button:hover{border-color:#ffd565}button:disabled{opacity:.5}
+#save{background:#ffda69;color:#181e26;font-weight:600}main,aside{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:14px 0}
+canvas{display:block;width:100%;aspect-ratio:4/3;background:#000;border-radius:8px;margin-top:8px}
+#raw{cursor:crosshair}aside{grid-template-columns:repeat(3,1fr)}
+article{background:#1b232d;padding:13px 16px;border-radius:10px}
+label{margin-top:9px;flex-wrap:nowrap;color:#bdcdd8;font-size:14px}
+input[type=range]{flex:1;min-width:30px;width:50%;padding:0;accent-color:#ffda69}
+input[type=number]{width:63px;padding:4px}output,#state{color:#7fe2c0;font-variant-numeric:tabular-nums}
+#sample{color:#ffda69}footer{margin-bottom:12px}
+@media(min-width:900px){main{max-width:min(100%,calc((100vh - 440px)*2.67 + 16px));min-width:660px;margin:14px auto}}
+@media(max-width:860px){aside{grid-template-columns:1fr}header{gap:6px}main{gap:8px}}
+#colors{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:14px 0}
+#colors button{display:flex;gap:8px;align-items:center;text-align:left;padding:9px;background:#1b232d}
+#colors button[aria-pressed=true]{border-color:var(--ink);background:#2a3847}
+#colors i{width:14px;height:14px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 1px #8291a2}
+#colors small{font-size:12px;margin-left:auto}#colors .dirty{color:#ffda69}
+#hint{font-size:13px;color:#aebccc}#export{margin-left:auto}
+@media(max-width:900px){#colors{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:490px){#colors{grid-template-columns:repeat(2,1fr)}}
+</style>
+<header><h1>C100 · 六色物料标定</h1><nav><a href="/qr">二维码识别</a><a href="/material">物料检测</a><a href="/C100_HSV.md">导出已保存参数 ↓</a><span id="state">连接中</span><button id="pause" disabled>冻结画面</button></nav></header>
+<nav id="colors" aria-label="选择待标定物料"></nav>
+<main><div><section>原图 <small>点击取色</small></section><canvas id="raw"></canvas></div>
+<div><section>二值图 <output id="ratio"></output></section><canvas id="mask"></canvas></div></main>
+<section><span id="sample">点击原图，读取该像素的 H、S、V</span><small>白色为选中区域，黑色为背景</small></section>
+<aside></aside>
+<footer><button id="save" disabled>保存当前颜色</button><button id="reset">还原阈值</button><span id="msg" role="status"></span></footer>
+<div id="darkNote" style="color:#7fe2c0"></div><div id="hint">H 下限大于上限时跨越 179/0，适合红色。切换颜色保留草稿，刷新会丢失未保存的调整。</div>
+<script>
+const $=id=>document.getElementById(id),raw=$('raw'),mask=$('mask'),ctx=raw.getContext('2d'),out=mask.getContext('2d')
+let values,paused=false,hsv,bitmap,selected="yellow",saved,names,saving=false
+const drafts={},buttons={},ink=["#fa655b","#ffda69","#5087ff","#53c887","#05080a","#80dcff"]
+function unpack(entry){return entry.lower.flatMap((v,i)=>[v,entry.upper[i]])}
+function dirty(key){return String(drafts[key])!==String(unpack(saved[key]))}
+function update(){
+ for(const k of Object.keys(names)){
+  const b=buttons[k],tag=b.querySelector("small")
+  b.setAttribute("aria-pressed",String(selected===k))
+  tag.textContent=dirty(k)?"草稿":saved[k].calibrated?"已标定":"未标定"
+  tag.className=dirty(k)?"dirty":""
+ }
+ $('save').textContent="保存"+names[selected]+"阈值"
+ $('msg').textContent=dirty(selected)?"当前调整尚未保存":saved[selected].calibrated?"已载入标定值":"仅为试调初值，请按实物调整后保存"
+}
+let darkMax
+function choose(key){
+ $('darkNote').textContent=key==='black' && darkMax!=null?'黑色额外保留 V ≤ '+darkMax+' 的暗部，滑块控制主区间。':'' 
+ selected=key;values=drafts[key];sync();update()
+}
+window.addEventListener('beforeunload',e=>{
+ if(names&&Object.keys(names).some(dirty)){e.preventDefault();e.returnValue=''}
+})
+const controls=[]
+for(const [i,title] of ['H 色相','S 饱和度','V 明度'].entries()){
+ const box=document.createElement('article')
+ box.innerHTML='<b>'+title+'</b>'
+ document.querySelector('aside').append(box)
+ for(const side of [0,1]){
+  const k=2*i+side,max=i?255:179,label=document.createElement('label')
+  label.append(side?'上限':'下限')
+  controls[k]=['range','number'].map(type=>{
+   const el=document.createElement('input')
+   Object.assign(el,{type,min:0,max,disabled:true})
+   el.setAttribute('aria-label',title+(side?'上限':'下限')+(type==='number'?'数值':'滑块'))
+   el.addEventListener(type==='range'?'input':'change',()=>{
+    const x=Math.max(0,Math.min(max,Math.round(el.valueAsNumber)))
+    if(Number.isFinite(x))values[k]=k<2?x:side?Math.max(values[k-1],x):Math.min(values[k+1],x)
+    sync();update()
+   })
+   label.append(el);return el
+  })
+  box.append(label)
+ }
+}
+function sync(){
+ controls.forEach((pair,k)=>pair.forEach(el=>{el.disabled=false;el.value=values[k]}))
+ render()
+}
+function render(){
+ if(!hsv)return
+ const [l,h,s,t,v,w]=values,d=bitmap.data
+ let count=0
+ for(let j=0,k=0;j<hsv.length;j+=3,k+=4){
+  const hit=(selected==="black" && darkMax!=null && hsv[j+2]<=darkMax) || (l<=h ? hsv[j]>=l&&hsv[j]<=h : hsv[j]>=l||hsv[j]<=h)&&hsv[j+1]>=s&&hsv[j+1]<=t&&hsv[j+2]>=v&&hsv[j+2]<=w
+  d[k]=d[k+1]=d[k+2]=hit?255:0;d[k+3]=255
+  if(hit)count++
+ }
+ out.putImageData(bitmap,0,0)
+ $('ratio').textContent='白色 '+(count*300/hsv.length).toFixed(2)+'%'
+}
+raw.onclick=e=>{
+ if(!hsv)return
+ const r=raw.getBoundingClientRect(),x=Math.floor((e.clientX-r.left)*raw.width/r.width),y=Math.floor((e.clientY-r.top)*raw.height/r.height)
+ const j=3*(y*raw.width+x)
+ $('sample').textContent='取样 ('+x+', '+y+')　H '+hsv[j]+'　S '+hsv[j+1]+'　V '+hsv[j+2]
+}
+async function tick(){
+ try{
+  if(paused||document.hidden)return
+  const res=await fetch('/hsv/frame',{signal:AbortSignal.timeout(3000)})
+  if(!res.ok)throw Error()
+  const buf=await res.arrayBuffer()
+  if(paused)return
+  const [w,h]=new Uint32Array(buf,0,2),rgb=new Uint8Array(buf,8,w*h*3)
+  hsv=new Uint8Array(buf,8+w*h*3)
+  if(!bitmap||raw.width!==w||raw.height!==h){
+   raw.width=mask.width=w;raw.height=mask.height=h
+   bitmap=out.createImageData(w,h)
+  }
+  const d=bitmap.data
+  for(let i=0,j=0;i<rgb.length;i+=3,j+=4){d[j]=rgb[i];d[j+1]=rgb[i+1];d[j+2]=rgb[i+2];d[j+3]=255}
+  ctx.putImageData(bitmap,0,0);render()
+  $('state').textContent='实时 · '+w+' × '+h;$('pause').disabled=false
+ }catch{$('state').textContent='视频中断，重试中'}
+ finally{setTimeout(tick,90)}
+}
+$('pause').onclick=()=>{
+ paused=!paused;$('pause').textContent=paused?'恢复实时':'冻结画面'
+ $('state').textContent=paused?'已冻结':'连接中'
+}
+$('reset').onclick=()=>{
+ if(!saved)return
+ drafts[selected]=unpack(saved[selected]);choose(selected)
+}
+$('save').onclick=async()=>{
+ if(saving)return
+ const key=selected,lower=values.filter((_,i)=>i%2===0),upper=values.filter((_,i)=>i%2===1)
+ saving=true;$('save').disabled=true
+ try{
+  const res=await fetch('/hsv/save',{method:'POST',headers:{'X-HSV':'1','Content-Type':'application/json'},
+    body:JSON.stringify({color:key,lower,upper,previous:saved[key]})})
+  const result=await res.json()
+  if(!res.ok)throw Error(result.error)
+  saved[key]=result;update()
+  if(selected===key&&!dirty(key))$('msg').textContent=names[key]+'已保存至 config/settings.json'
+ }catch(e){$('msg').textContent=names[key]+'保存失败 · '+e.message}
+ finally{saving=false;$('save').disabled=false}
+}
+fetch('/hsv/config').then(r=>r.json()).then(c=>{
+ saved=c.colors;names=c.names;darkMax=c.black_dark
+ Object.keys(names).forEach((key,i)=>{
+  const b=buttons[key]=document.createElement('button')
+  b.style.setProperty('--ink',ink[i]);b.innerHTML='<i></i>'+names[key]+'<small></small>'
+  b.onclick=()=>choose(key)
+  $('colors').append(b);drafts[key]=unpack(saved[key])
+ })
+ choose(selected);$('save').disabled=false;tick()
+}).catch(()=>{$('msg').textContent='载入失败，请检查 config/settings.json 或服务状态'})
+</script></html>

@@ -1,0 +1,38 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>花雀 · 任务码识别</title>
+<style>
+body{background:#10151b;color:#edf2f7;font:16px system-ui;margin:4vw auto;width:92%;max-width:1220px}
+header,section{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+a,output{color:#7fe2c0;text-decoration:none}main{display:grid;grid-template-columns:1.3fr 1fr;gap:3vw}
+h1{font-size:23px}h2{font-size:18px;margin:0}img{width:100%;aspect-ratio:4/3;border-radius:12px;background:#080b10}
+article{padding:22px;background:#1b232d;border-radius:12px;margin-top:14px}
+small{color:#b4c0cf}strong{display:block;font:600 clamp(21px,2.7vw,36px) monospace;color:#ffda69;margin:16px 0}
+p{margin:12px 0 0}section{margin:12px 0}nav{display:flex;gap:20px}
+@media(max-width:820px){main{grid-template-columns:1fr}}
+</style>
+<header><h1>花雀 · 任务码识别</h1><nav><a href="/material">物料检测</a><a href="/hsv">HSV 标定</a></nav></header>
+<main><div><img alt="花雀实时画面"><section><output>连接中</output><small>绿色框表示任务码已确认</small></section></div>
+<div><small>当前画面任务码</small><strong>等待识别</strong>
+<article><h2>第一批</h2><p>—</p><p>—</p></article>
+<article><h2>第二批</h2><p>—</p><p>—</p></article>
+<p><small>本页只做实时预览。串口任务锁定后，实际顺序以终端输出为准。</small></p></div></main>
+<script>
+const img=document.querySelector('img')
+async function refresh(){
+ let d
+ try{d=await (await fetch('/qr.json?view=1',{signal:AbortSignal.timeout(1500)})).json()}
+ catch{d={state:'连接中断',batches:[]}}
+ if(d.image)img.src='data:image/jpeg;base64,'+d.image
+ else img.removeAttribute('src')
+ document.querySelector('output').textContent=d.state+(d.required?' · '+d.count+'/'+d.required:'')
+ document.querySelector('strong').textContent=d.code||'等待识别'
+ document.querySelectorAll('article').forEach((el,i)=>{
+   const b=d.batches[i],p=el.querySelectorAll('p')
+   p[0].textContent=b?'抓取　'+b.colors.join(' → '):'抓取　—'
+   p[1].textContent=b?(i?'粗加工':'粗加工及暂存')+'　'+b.positions.join(' → '):'环位　—'
+ })
+ setTimeout(refresh,120)
+}
+refresh()
+</script></html>

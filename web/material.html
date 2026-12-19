@@ -1,0 +1,42 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C100 · 六色物料检测</title>
+<style>
+body{background:#10151b;color:#edf2f7;margin:3vw auto;width:94%;max-width:1520px;font:16px system-ui}
+header,nav,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+h1{font-size:22px}a{color:#7fe2c0;text-decoration:none;margin-left:auto}
+button{padding:9px 22px;border:1px solid #465663;color:inherit;background:#202b36;font:inherit;border-radius:8px;cursor:pointer}
+button[aria-pressed=true]{background:#ffda69;color:#14191d}
+output{color:#7fe2c0;display:block;margin:18px 0}img{width:100%;aspect-ratio:8/3;border-radius:10px}
+footer{color:#abbdcd;justify-content:space-between;margin:12px 0}
+</style>
+<header><h1>C100 · 原料区物料检测</h1><a href="/qr">二维码识别</a><a href="/hsv">HSV 标定 →</a></header>
+<nav></nav><output>正在连接</output><img alt="物料中心和通过筛选的轮廓">
+<footer><span>原图 · 红色十字为目标质心，蓝色十字为对中基准</span><span>筛选后的二值图</span></footer>
+<p>独立预览 · 选择颜色仅影响本页，不发送串口数据。</p>
+<script>
+const img=document.querySelector("img"),out=document.querySelector("output")
+let key="black"
+function choose(k){
+ key=k
+ document.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.value===key))
+}
+async function refresh(){
+ const k=key
+ try{
+ const d=await (await fetch('/detect?view=1&color='+k,{signal:AbortSignal.timeout(1500)})).json()
+ if(k!==key)return
+ img.src="data:image/jpeg;base64,"+d.image
+ const t=d.target
+ out.textContent=t?'中心 ('+t.x+', '+t.y+')　面积 '+t.area+' px²　填充率 '+t.fill+'　候选 '+d.count:'未发现合格轮廓'
+ }catch{out.textContent='相机或配置异常';img.removeAttribute('src')}
+ finally{setTimeout(refresh,85)}
+}
+fetch('/hsv/config').then(r=>r.json()).then(d=>{
+ for(const [k,n] of Object.entries(d.names)){
+ const b=document.createElement("button");b.value=k;b.textContent=n;b.onclick=()=>choose(k)
+ document.querySelector("nav").append(b)
+ }
+ choose(key);refresh()
+})
+</script></html>
